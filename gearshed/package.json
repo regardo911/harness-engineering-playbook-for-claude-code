@@ -1,0 +1,13 @@
+{
+  "name": "gearshed",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test",
+    "lint": "node scripts/lint.mjs",
+    "check": "npm run -s lint && npm test --silent",
+    "start": "node server.js"
+  }
+}

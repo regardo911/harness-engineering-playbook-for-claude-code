@@ -1,0 +1,7 @@
+node_modules/
+data/
+*.log
+ticket.md
+plan.json
+progress.md
+.review/

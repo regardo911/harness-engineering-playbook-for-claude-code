@@ -1,0 +1,40 @@
+lint: 29 files ok
+✔ a blocked day cannot be booked (1.551791ms)
+✔ a block adds no buffer days, a booking buffer may run into a block (0.295584ms)
+✔ a block over a held or confirmed booking is unavailable (0.350083ms)
+✔ the block list is paged like the item list (0.582167ms)
+✔ removing a block frees its days and returns it (0.244708ms)
+✔ the removed block is the answer, and only a manager removes one (0.139583ms)
+✔ an empty or missing reason is bad_request and stores no block (0.422917ms)
+✔ block audit rows and events hold no reason typed by staff (0.149083ms)
+✔ the block record keeps its reason, its audit row does not (0.1055ms)
+✔ migration 006 adds an empty blocks table and takes it out again (0.196584ms)
+✔ a booking covers the start day and stops before the end day (1.52725ms)
+✔ buffer days keep the item off the shelf (0.218791ms)
+✔ day amounts add up to the total (0.133042ms)
+✔ confirm takes the charge and the deposit, return gives the deposit back (0.544917ms)
+✔ a step out of order is refused (0.142375ms)
+✔ each state change writes one audit row and one event (0.160125ms)
+✔ the same idempotency key returns the first answer (0.474458ms)
+✔ a refused request leaves no trace (0.172833ms)
+✔ an item cannot leave before the start day in the shop (0.248625ms)
+✔ the till report counts cash and income of one shop day (0.331708ms)
+✔ a rental starts and ends on an open day (0.157042ms)
+✔ a blocked customer gets no new booking, a training customer no notice (0.156959ms)
+✔ the customer gets one notice for each step, and the till skips training (0.287666ms)
+✔ test/helpers.js (26.866125ms)
+✔ another shop cannot see an item (0.763292ms)
+✔ lists are paged with a cursor (0.520917ms)
+✔ amounts are whole cents (0.097458ms)
+✔ audit rows do not hold a customer name, email or phone (0.128084ms)
+✔ old data loads (0.077708ms)
+✔ retiring an item needs a manager (0.16475ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 48.156208
+house: no problem(s)

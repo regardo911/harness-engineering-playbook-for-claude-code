@@ -1,0 +1,10 @@
+{
+  "name": "nudge",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/nudge.js && npm test --silent"
+  }
+}

@@ -1,0 +1,19 @@
+{ "type": "object", "required": ["checks", "send_back"],
+  "properties": {
+    "checks": { "type": "array", "items": {
+      "type": "object",
+      "required": ["rule", "command", "output", "ok"],
+      "properties": {
+        "rule": { "type": "string" },
+        "command": { "type": "string" },
+        "output": { "type": "string" },
+        "ok": { "type": "boolean" } } } },
+    "send_back": { "type": "array", "items": {
+      "type": "object",
+      "required": ["file", "quote", "input", "happened", "expected"],
+      "properties": {
+        "file": { "type": "string" },
+        "quote": { "type": "string" },
+        "input": { "type": "string" },
+        "happened": { "type": "string" },
+        "expected": { "type": "string" } } } } } }

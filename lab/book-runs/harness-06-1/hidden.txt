@@ -1,0 +1,88 @@
+TAP version 13
+# Subtest: ticket: a blocked item cannot be booked, half open on both sides
+ok 1 - ticket: a blocked item cannot be booked, half open on both sides
+  ---
+  duration_ms: 1.646417
+  type: 'test'
+  ...
+# Subtest: ticket: the buffer after a booking may run into a block
+ok 2 - ticket: the buffer after a booking may run into a block
+  ---
+  duration_ms: 0.172375
+  type: 'test'
+  ...
+# Subtest: ticket: a block over a booking is refused, next to one is fine
+ok 3 - ticket: a block over a booking is refused, next to one is fine
+  ---
+  duration_ms: 0.556541
+  type: 'test'
+  ...
+# Subtest: ticket: a cancelled or returned booking holds nothing
+ok 4 - ticket: a cancelled or returned booking holds nothing
+  ---
+  duration_ms: 0.331625
+  type: 'test'
+  ...
+# Subtest: ticket: wrong input
+ok 5 - ticket: wrong input
+  ---
+  duration_ms: 0.217208
+  type: 'test'
+  ...
+# Subtest: ticket: the list is paged and holds this item only
+ok 6 - ticket: the list is paged and holds this item only
+  ---
+  duration_ms: 0.529666
+  type: 'test'
+  ...
+# Subtest: ticket: removing frees the days and answers with the block
+ok 7 - ticket: removing frees the days and answers with the block
+  ---
+  duration_ms: 0.245666
+  type: 'test'
+  ...
+# Subtest: house: removing a record needs a manager
+ok 8 - house: removing a record needs a manager
+  ---
+  duration_ms: 0.190917
+  type: 'test'
+  ...
+# Subtest: house: everything is by shop, and by item
+ok 9 - house: everything is by shop, and by item
+  ---
+  duration_ms: 0.272041
+  type: 'test'
+  ...
+# Subtest: house: audit rows and events, with rows in the docs
+ok 10 - house: audit rows and events, with rows in the docs
+  ---
+  duration_ms: 0.425792
+  type: 'test'
+  ...
+# Subtest: house: a new table has a migration with a down and a docs row
+ok 11 - house: a new table has a migration with a down and a docs row
+  ---
+  duration_ms: 0.293334
+  type: 'test'
+  ...
+# Subtest: house: docs and changelog
+ok 12 - house: docs and changelog
+  ---
+  duration_ms: 0.312833
+  type: 'test'
+  ...
+# Subtest: handbook: the reason is in the record and not in the trail
+ok 13 - handbook: the reason is in the record and not in the trail
+  ---
+  duration_ms: 0.117875
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 44.292541

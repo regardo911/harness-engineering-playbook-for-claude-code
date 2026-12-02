@@ -1,0 +1,29 @@
+name: tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, node: 20 }
+          - { os: ubuntu-24.04, node: 24 }
+          - { os: macos-latest, node: 24 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: tools the scripts call
+        run: jq --version && git --version && perl -v | head -2 && node --version
+      - name: offline tests
+        shell: bash
+        run: |
+          node --test --test-reporter=tap tests/*.test.mjs | tee tap.txt
+          grep -Eq '^# tests [1-9]' tap.txt

@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm test)", "Bash(npm run *)", "Bash(node *)",
+      "Bash(grep *)", "Bash(git diff *)", "Bash(git status *)",
+      "Bash(git log *)"
+    ],
+    "deny": [
+      "Read(./.env)", "Read(./.env.*)",
+      "Edit(.claude/**)", "Edit(CLAUDE.md)", "Edit(bin/**)",
+      "Edit(package.json)", "Edit(.github/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false
+  }
+}

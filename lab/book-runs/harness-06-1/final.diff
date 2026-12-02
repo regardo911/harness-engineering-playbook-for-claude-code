@@ -1,0 +1,1200 @@
+diff --git a/.claude/agents/reviewer.md b/.claude/agents/reviewer.md
+new file mode 100644
+index 0000000..cbf62ff
+--- /dev/null
++++ b/.claude/agents/reviewer.md
+@@ -0,0 +1,40 @@
++---
++name: reviewer
++description: Reviews one change against its ticket with its own tests.
++tools: Read, Bash, Glob, Grep, Write, StructuredOutput
++---
++
++You review a change that somebody else made. You did not see how. Do
++not trust its tests, its notes or its plan. Find what is missing.
++
++1. Read `ticket.md`, every page in `docs/handbook/`, then
++   the diff you are given.
++2. Write your own tests in `.review/` with `node:test`. Import from
++   `../src/` and `../test/helpers.js`. One test for each finish line,
++   and one for each handbook rule or comment in `src/` that this
++   change must keep. Try the edges: exactly on the limit, zero, an odd
++   amount, a second time, a chain, the wrong shop, a clerk, a blocked
++   customer, a training customer, a closed day, a shop in another time
++   zone and language, a refused request, an older save file.
++3. Run `node --test .review/*.test.js`. If one fails, read the ticket
++   and the handbook again. Is the code wrong, or your test?
++4. Read the diff once more for what no test shows: a helper that was
++   not used, an audit row written too early, a place that reads the
++   old value.
++
++Pass list. One check for each finish line, one for each handbook page
++and one for each of these, with the command you ran and its output:
++who may do it (`src/roles.js`) · the shop's day and open
++days · buffer and free items · blocked and training customers · audit
++rows, rev and what they must not hold · events and their docs ·
++notices in both languages · labels · the till · old data, up and down
++· docs and changelog.
++
++Finish the list before you answer, so everything comes back at once.
++Put each check in `checks`. Put in `send_back` only what you showed
++with a test that fails: the file and the line that asks for it, copied
++word for word from `ticket.md`, `docs/`, `CONTRIBUTING.md` or a comment
++in `src/`, the input, what happened and what was expected. Wording,
++style and old behavior the ticket did not touch are not reasons. No
++point left means `send_back` is empty: the change is approved. Change
++no file outside `.review/`.
+diff --git a/.claude/checks/house.mjs b/.claude/checks/house.mjs
+new file mode 100644
+index 0000000..6bb5584
+--- /dev/null
++++ b/.claude/checks/house.mjs
+@@ -0,0 +1,82 @@
++// House rules a script can check. One line per problem, exit 1.
++import { execFileSync } from 'node:child_process';
++import { readFileSync, readdirSync, statSync } from 'node:fs';
++import { join } from 'node:path';
++
++const read = (p) => readFileSync(p, 'utf8');
++const git = (...args) => {
++  try { return execFileSync('git', args, { encoding: 'utf8' }); }
++  catch { return ''; }
++};
++const files = (dir) => readdirSync(dir).flatMap((n) => {
++  const p = join(dir, n);
++  return statSync(p).isDirectory() ? files(p) : [p];
++});
++const all = files('src').map(read).join('\n');
++const found = (re) =>
++  [...new Set([...all.matchAll(re)].map((m) => m[1]))];
++const problems = [];
++const need = (ok, text) => { if (!ok) problems.push(text); };
++const both = (word) =>
++  new RegExp(`\\b${word}: \\{[^}]*en:[^}]*es:`, 's');
++
++// every event has a row in the docs
++const events = read('docs/events.md');
++for (const type of found(/emit\(\s*ctx,\s*'([a-z_.]+)'/g)) {
++  need(events.includes(`\`${type}\``),
++    `event ${type}: no row in docs/events.md`);
++}
++for (const to of found(/move\(\s*ctx,\s*\w+,\s*[^)]*?'(\w+)'\s*\)/g)) {
++  need(events.includes(`\`booking.${to}\``),
++    `event booking.${to}: no row in docs/events.md`);
++}
++// every payment kind is in the till
++const till = read('src/till.js');
++for (const kind of found(/pay\(\s*ctx,\s*\w+,\s*'(\w+)'/g)) {
++  need(new RegExp(`\\b${kind}: \\{`).test(till),
++    `payment ${kind}: not in KINDS in src/till.js`);
++}
++// every notice and every status has a text in both languages
++const notices = read('src/notices.js');
++for (const type of found(/notify\(\s*ctx,\s*\w+,\s*'(\w+)'/g)) {
++  need(both(type).test(notices),
++    `notice ${type}: no English and Spanish text in src/notices.js`);
++}
++const labels = read('src/labels.js');
++for (const status of found(/\bstatus(?::| =| \?\?=)\s*'(\w+)'/g)) {
++  if (['pending', 'sent', 'dead'].includes(status)) continue;
++  need(both(status).test(labels),
++    `status ${status}: no label in both languages in src/labels.js`);
++}
++// every route is in the docs
++for (const path of found(/path: '([^']+)'/g)) {
++  need(read('docs/api.md').includes(`\`${path}\``),
++    `route ${path}: not in docs/api.md`);
++}
++// a new migration has a down and a docs row, an old one stays as it is
++const base = git('merge-base', 'HEAD', 'origin/main').trim() || 'HEAD';
++const changed = git('diff', '--name-status', base).split('\n').concat(
++  git('ls-files', '--others', '--exclude-standard').split('\n')
++    .map((f) => `A\t${f}`));
++for (const line of changed) {
++  const [kind, path = ''] = line.split('\t');
++  if (!/^src\/migrations\/\d+/.test(path)) continue;
++  if (kind !== 'A') {
++    problems.push(`${path}: a shipped migration was edited`);
++    continue;
++  }
++  need(/export function down/.test(read(path)), `${path}: no down`);
++  const number = path.match(/(\d{3})_/)[1];
++  need(read('docs/data.md').includes(`| ${number} |`),
++    `migration ${number}: no row in docs/data.md`);
++}
++// code comes with a test and a line in the changelog
++const touched = (re) =>
++  changed.some((line) => re.test(line.split('\t')[1] ?? ''));
++if (touched(/^src\//)) {
++  need(touched(/^test\//), 'src changed and no test did');
++  need(touched(/^CHANGELOG/), 'src changed and CHANGELOG.md did not');
++}
++for (const p of problems) console.error(`house: ${p}`);
++console.log(`house: ${problems.length || 'no'} problem(s)`);
++process.exit(problems.length ? 1 : 0);
+diff --git a/.claude/hooks/after-edit.sh b/.claude/hooks/after-edit.sh
+new file mode 100755
+index 0000000..5aa0114
+--- /dev/null
++++ b/.claude/hooks/after-edit.sh
+@@ -0,0 +1,6 @@
++#!/bin/bash
++# after each edit: run the linter and show Claude what broke
++cd "$(jq -r .cwd)" || exit 0
++out=$(npm run -s lint --if-present 2>&1) && exit 0
++tail -c 800 <<<"$out" >&2
++exit 2
+diff --git a/.claude/hooks/gate.sh b/.claude/hooks/gate.sh
+new file mode 100755
+index 0000000..ad806b4
+--- /dev/null
++++ b/.claude/hooks/gate.sh
+@@ -0,0 +1,11 @@
++#!/bin/bash
++# when Claude wants to stop: linter, tests and house rules must pass
++case "$HARNESS_ROLE" in planner|reviewer) exit 0;; esac
++cd "$(jq -r .cwd)" || exit 0
++[ -n "$(git status --porcelain)" ] || exit 0
++house=.claude/checks/house.mjs
++out=$(npm run -s check 2>&1 && { [ ! -f $house ] || node $house 2>&1; })
++[ $? = 0 ] && exit 0
++why=$(grep -E '^(house|lint|not ok|✖|src/|test/)|Error' <<<"$out")
++jq -n --arg r "Not finished. Fix the code, not the tests.
++$(head -30 <<<"${why:-$out}")" '{decision:"block",reason:$r}'
+diff --git a/.claude/hooks/no-prod.sh b/.claude/hooks/no-prod.sh
+new file mode 100755
+index 0000000..3b008fc
+--- /dev/null
++++ b/.claude/hooks/no-prod.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++# before each command: a person does these steps, no agent does
++cmd=$(jq -r '.tool_input.command // ""')
++no='(^|[ ;&|/])deploy|--force|push +-f|push .*[ :](main|master)( |$)'
++no="$no|gh +pr +merge|gh +api .*(merge|protection)"
++if grep -qE "$no" <<<"$cmd"; then
++  echo "Refused by no-prod.sh: a person does this step." >&2
++  exit 2
++fi
+diff --git a/.claude/hooks/session-start.sh b/.claude/hooks/session-start.sh
+new file mode 100755
+index 0000000..5112676
+--- /dev/null
++++ b/.claude/hooks/session-start.sh
+@@ -0,0 +1,8 @@
++#!/bin/bash
++# proof that the harness loaded, and the notes of the session before
++cwd=$(jq -r .cwd)
++if [ -n "$HARNESS_LOG" ]; then
++  echo "loaded $(date +%H:%M:%S) $HARNESS_ROLE" >> "$HARNESS_LOG"
++fi
++[ -f "$cwd/progress.md" ] && head -c 4000 "$cwd/progress.md"
++exit 0
+diff --git a/.claude/hooks/skill-log.sh b/.claude/hooks/skill-log.sh
+new file mode 100755
+index 0000000..01277f1
+--- /dev/null
++++ b/.claude/hooks/skill-log.sh
+@@ -0,0 +1,5 @@
++#!/bin/bash
++# one line for each skill that was loaded, not only named
++[ -n "$HARNESS_LOG" ] || exit 0
++skill=$(jq -r .tool_input.skill)
++echo "skill $skill $HARNESS_ROLE" >> "$HARNESS_LOG"
+diff --git a/.claude/settings.json b/.claude/settings.json
+new file mode 100644
+index 0000000..94cb032
+--- /dev/null
++++ b/.claude/settings.json
+@@ -0,0 +1,27 @@
++{
++  "hooks": {
++    "SessionStart": [
++      { "hooks": [
++        { "type": "command", "command":
++          "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh" } ] }
++    ],
++    "PreToolUse": [
++      { "matcher": "Bash", "hooks": [
++        { "type": "command", "onFailure": "block", "command":
++          "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-prod.sh" } ] }
++    ],
++    "PostToolUse": [
++      { "matcher": "Edit|Write", "hooks": [
++        { "type": "command", "timeout": 60, "command":
++          "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/after-edit.sh" } ] },
++      { "matcher": "Skill", "hooks": [
++        { "type": "command", "command":
++          "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/skill-log.sh" } ] }
++    ],
++    "Stop": [
++      { "hooks": [
++        { "type": "command", "timeout": 180, "command":
++          "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/gate.sh" } ] }
++    ]
++  }
++}
+diff --git a/.claude/skills/change-a-booking/SKILL.md b/.claude/skills/change-a-booking/SKILL.md
+new file mode 100644
+index 0000000..5eb1638
+--- /dev/null
++++ b/.claude/skills/change-a-booking/SKILL.md
+@@ -0,0 +1,31 @@
++---
++name: change-a-booking
++description: Use when a ticket adds or changes anything that happens
++  to a booking or quote - cancel, extend, swap, accept, return, a new
++  status, new dates, a new item, a new price, or a list, report or
++  export of bookings or free items.
++---
++
++# Change a booking
++
++Go through the list. For each line write "done", "does not apply" or
++the test that proves it.
++
++1. **Who.** `src/roles.js` says what needs a manager. A blocked
++   customer gets nothing more: no new booking, no extra days, no
++   accepted quote. They can bring back and cancel.
++2. **When.** Each new start and end is a day the shop is open
++   (`isOpen`). "Today" is the shop's day (`shopToday`).
++3. **Free.** The item is active, and free with its buffer (`isFree`,
++   leaving out the booking itself).
++4. **Training.** A training customer is left out of every list, file,
++   count and event that leaves the shop.
++5. **Trail.** One audit row per changed record, written after the last
++   field is set. `rev` up by one. No name, email, phone or typed text.
++6. **Event.** One per thing that happened, with a row in
++   `docs/events.md`. A new kind of record has its own events.
++7. **Notice.** One `notify` per thing that happened, with a text in
++   English and Spanish. A fee gets its own, with the amount.
++8. **Reply.** A record with a status goes out through `view`. A new
++   status has a label in both languages.
++9. **Refused.** Every refusal comes before the first change.
+diff --git a/.claude/skills/move-money/SKILL.md b/.claude/skills/move-money/SKILL.md
+new file mode 100644
+index 0000000..e41f73d
+--- /dev/null
++++ b/.claude/skills/move-money/SKILL.md
+@@ -0,0 +1,20 @@
++---
++name: move-money
++description: Use when a ticket makes or changes a payment, price,
++  discount, fee, refund or deposit in Gearshed. Covers rounding, who
++  may do it, the agreed price and the till report.
++---
++
++# Move money
++
++1. A request that makes a `refund` calls `requireManager(ctx)` first,
++   and only when there is an amount to refund. A deposit that goes
++   back needs no manager.
++2. Use `pay`. A new payment kind gets a line in `KINDS` in
++   `src/till.js`. Money kept from a deposit is income and no cash.
++3. The price is the agreed one, stored on the booking or quote. `days`
++   is after any discount, so it is not the rate.
++4. `chargePercent` rounds down for what a customer pays.
++   `refundPercent` rounds up for what they get back.
++5. Split with `allocate`, so the parts add up.
++6. Test an odd amount, an amount of 0, and the till report.
+diff --git a/.claude/skills/store-a-field/SKILL.md b/.claude/skills/store-a-field/SKILL.md
+new file mode 100644
+index 0000000..b248c09
+--- /dev/null
++++ b/.claude/skills/store-a-field/SKILL.md
+@@ -0,0 +1,25 @@
++---
++name: store-a-field
++description: Use when a ticket makes Gearshed store something new - a
++  new field on an item, customer, booking or event, a new table, or a
++  new kind of record. Covers the migration, old data and the trail.
++---
++
++# Store a field
++
++1. Add a migration with the next number and put it in the index. Never
++   edit an old one.
++2. `up` gives every old record a value that is true for it. Work it
++   out from what is stored (`total` and `days` hold the agreed price).
++   Do not read the item's price of today.
++3. `down` takes out everything `up` put in, also a table.
++4. Set the field where new records are made, also in `emit`.
++5. Add a row to `docs/data.md` for each field: `bookings.lateFee`.
++6. A new kind of record has `rev`, starting at 1, lookups by shop, its
++   own audit rows and its own events.
++7. Is it text that staff type? The record keeps it. Take it out of the
++   audit row in `withoutPrivate`, and never put it in an event.
++8. Does it point at a record that can move or merge? Follow the whole
++   chain when you read it.
++
++Test: load a save file of the version before, then run `down`.
+diff --git a/.github/workflows/check.yml b/.github/workflows/check.yml
+new file mode 100644
+index 0000000..76733fe
+--- /dev/null
++++ b/.github/workflows/check.yml
+@@ -0,0 +1,19 @@
++name: check
++on:
++  pull_request:
++  push:
++    branches: [main]
++permissions:
++  contents: read
++jobs:
++  check:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v7
++        with:
++          fetch-depth: 0
++      - uses: actions/setup-node@v7
++        with:
++          node-version: 22
++      - run: npm run check
++      - run: node .claude/checks/house.mjs
+diff --git a/.gitignore b/.gitignore
+index 7af0d92..a56675f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,3 +1,7 @@
+ node_modules/
+ data/
+ *.log
++ticket.md
++plan.json
++progress.md
++.review/
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3b3e294..c01db01 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,11 @@
+ 
+ ## Unreleased
+ 
++- Items can be blocked for repair. Booking refuses the block's days; a
++  block adds no buffer days. Removing a block needs a manager.
++  (`POST /items/:id/blocks`, `GET /items/:id/blocks`,
++  `DELETE /items/:id/blocks/:blockId`, migration 006)
++
+ ## 0.5.0
+ 
+ - Till report. (`GET /reports/till`)
+diff --git a/CLAUDE.md b/CLAUDE.md
+new file mode 100644
+index 0000000..afc5f10
+--- /dev/null
++++ b/CLAUDE.md
+@@ -0,0 +1,28 @@
++# Gearshed
++
++API for shops that rent camera gear. Node 20+, no packages, no build.
++
++## Commands
++- `npm run check` runs the linter and the tests. CI runs the same.
++- `node .claude/checks/house.mjs` checks what a script can check.
++
++## Where the rules are
++- `docs/handbook/` says how the shops work. Read every page before you
++  plan. The ticket does not repeat it.
++- The comment above a helper in `src/` is a rule, not a hint.
++- A booking, its dates, item or price: skill `change-a-booking`.
++- A new stored field or table: skill `store-a-field`.
++- A charge, refund, fee or deposit: skill `move-money`.
++
++## How we work here
++- Use the helpers: `audit`, `emit`, `notify`, `view`, `pay`, `findIn`,
++  `shopToday`, `requireManager`, `page`, `readRange`.
++- Find every place that reads what you change: `grep -rn` the name.
++- Test first, one for each finish line and each handbook rule that
++  applies. Run it on the old code and see it fail.
++- Never change an old test to make it pass. If one is wrong, say so.
++- Keep `CHANGELOG.md` and the tables in `docs/` true.
++
++## Finished means
++`npm run check` and the house check exit 0, and every finish line and
++rule in the plan has a test that failed before the change.
+diff --git a/bin/check-plan.mjs b/bin/check-plan.mjs
+new file mode 100644
+index 0000000..a974676
+--- /dev/null
++++ b/bin/check-plan.mjs
+@@ -0,0 +1,34 @@
++// The plan leaves its step only if this exits 0.
++import { existsSync, readFileSync, readdirSync } from 'node:fs';
++const [planFile] = process.argv.slice(2);
++const read = (p) => readFileSync(p, 'utf8');
++const flat = (s) => s.replace(/[\s*`]+/g, ' ').trim().toLowerCase();
++const wrong = [];
++let plan = null;
++try { plan = JSON.parse(read(planFile)).structured_output; } catch {}
++if (!plan) wrong.push('there is no plan');
++else {
++  const lines = read('ticket.md').match(/^- /gm)?.length ?? 0;
++  const got = plan.finish_lines.length;
++  if (got < lines) wrong.push(`${lines} finish lines, plan has ${got}`);
++  for (const skill of plan.skills) {
++    const ok = existsSync(`.claude/skills/${skill}/SKILL.md`);
++    if (!ok) wrong.push(`there is no skill ${skill}`);
++  }
++  for (const page of readdirSync('docs/handbook')) {
++    const rows = plan.handbook.filter((r) => r.page.endsWith(page));
++    if (!rows.length) wrong.push(`no row for docs/handbook/${page}`);
++    const text = flat(read(`docs/handbook/${page}`));
++    for (const r of rows) {
++      const start = r.quote.slice(0, 60);
++      if (!text.includes(flat(r.quote))) {
++        wrong.push(`not word for word in ${page}: "${start}"`);
++      }
++      if (r.applies && !r.test.trim()) {
++        wrong.push(`no test for "${start}"`);
++      }
++    }
++  }
++}
++for (const w of wrong) console.log(`- ${w}`);
++process.exit(wrong.length ? 1 : 0);
+diff --git a/bin/check-verdict.mjs b/bin/check-verdict.mjs
+new file mode 100644
+index 0000000..9492d28
+--- /dev/null
++++ b/bin/check-verdict.mjs
+@@ -0,0 +1,29 @@
++// Reads a review. A complaint counts if it quotes a line that exists.
++// Prints those. Exit 0 approve, 1 send back, 2 not a whole review.
++import { readFileSync, readdirSync, statSync } from 'node:fs';
++import { join } from 'node:path';
++const read = (p) => readFileSync(p, 'utf8');
++const flat = (s) => s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
++  .toLowerCase();
++const walk = (p) => (!statSync(p).isDirectory() ? [p]
++  : readdirSync(p).flatMap((n) => walk(join(p, n))));
++
++let review = null;
++try { review = JSON.parse(read(process.argv[2])).structured_output; }
++catch { /* no answer at all */ }
++const lines = read('ticket.md').match(/^- /gm)?.length ?? 0;
++const pages = readdirSync('docs/handbook').length;
++if (!review || review.checks.length < lines + pages) process.exit(2);
++const rules = ['ticket.md', 'CONTRIBUTING.md', 'docs', 'src']
++  .flatMap(walk).map((p) => flat(read(p)));
++// a quote counts if one sentence of it is in the rules, word for word
++const real = (quote) => quote.split(/[.;:()"]+\s/).map(flat)
++  .some((s) => s.length >= 25 && rules.some((r) => r.includes(s)));
++const points = (review.send_back ?? []).filter((p) => real(p.quote));
++for (const p of points) {
++  console.log(`- The rule: "${p.quote.trim()}" (${p.file})`);
++  console.log(`  Input: ${p.input}`);
++  console.log(`  Happened: ${p.happened}`);
++  console.log(`  Expected: ${p.expected}`);
++}
++process.exit(points.length ? 1 : 0);
+diff --git a/bin/lib.sh b/bin/lib.sh
+new file mode 100755
+index 0000000..796912a
+--- /dev/null
++++ b/bin/lib.sh
+@@ -0,0 +1,29 @@
++# bin/lib.sh: what every script here needs
++top=$(git rev-parse --show-toplevel)
++model=${MODEL:-haiku}
++effort=${EFFORT:-medium}
++perms=${PERMS:-$top/perms.json}
++off=" ${OFF:-} "
++
++say() { echo "$(date +%H:%M:%S) $name $*" | tee -a "$run/steps.log"; }
++stop() { say "stopped: $*"; exit 1; }
++is_on() { [[ "$off" != *" $1 "* ]]; }
++
++# ask <role> <out.json> <dollars> <claude options>, prompt on stdin
++# 30 minutes without an end is a stall: perl's alarm stops the run
++ask() {
++  local role=$1 out=$2 cap=$3; shift 3
++  HARNESS_ROLE=$role HARNESS_LOG="$run/loaded.log" \
++  perl -e 'alarm shift; exec @ARGV' "${LIMIT:-1800}" \
++    claude -p "$(cat)" --model "$model" --effort "$effort" \
++    --setting-sources project --settings "$perms" \
++    --max-turns 100 --max-budget-usd "$cap" \
++    --output-format json "$@" < /dev/null > "$out" 2>> "$run/stderr.log"
++}
++
++# the proof: linter, tests and house rules, run by this script
++gate() {
++  npm run -s check > "$run/check.txt" 2>&1 || return 1
++  [ -f .claude/checks/house.mjs ] || return 0
++  node .claude/checks/house.mjs >> "$run/check.txt" 2>&1
++}
+diff --git a/bin/pick-up.sh b/bin/pick-up.sh
+new file mode 100755
+index 0000000..21f2ca2
+--- /dev/null
++++ b/bin/pick-up.sh
+@@ -0,0 +1,34 @@
++#!/bin/bash
++# bin/pick-up.sh: takes every issue with the label, oldest first
++# Each one becomes a ticket, a run and a comment on the issue
++set -u
++label=${LABEL:-agent}
++here=$(cd "$(dirname "$0")" && pwd)
++top=$(git rev-parse --show-toplevel)
++mkdir -p "$top/../tickets"
++list=$(gh issue list --label "$label" --state open --limit 20 \
++  --json number,title,body,author)
++jq -c 'sort_by(.number)[]' <<<"$list" | while read -r issue; do
++  n=$(jq -r .number <<<"$issue")
++  who=$(jq -r .author.login <<<"$issue")
++  case " ${TRUSTED:-} " in
++    *" $who "*) ;;
++    *) echo "issue $n: $who is not in TRUSTED, skipped"; continue ;;
++  esac
++  ticket="$top/../tickets/issue-$n.md"
++  jq -r '"# \(.title) (#\(.number))\n\n\(.body)"' \
++    <<<"$issue" > "$ticket"
++  if ! grep -q '^- ' "$ticket"; then
++    gh issue comment "$n" --body "No finish lines. Add a list."
++    gh issue edit "$n" --remove-label "$label"
++    continue
++  fi
++  gh issue edit "$n" --remove-label "$label" --add-label working
++  if PUSH=1 "$here/run-ticket.sh" "$ticket" "issue-$n" < /dev/null; then
++    gh issue edit "$n" --remove-label working --add-label review-me
++  else
++    last=$(tail -1 "$top/../runs/issue-$n/steps.log")
++    gh issue comment "$n" --body "Stopped: $last"
++    gh issue edit "$n" --remove-label working --add-label needs-a-person
++  fi
++done
+diff --git a/bin/plan.sh b/bin/plan.sh
+new file mode 100755
+index 0000000..f1a7575
+--- /dev/null
++++ b/bin/plan.sh
+@@ -0,0 +1,25 @@
++# bin/plan.sh: the planning step. Its proof is check-plan.mjs, exit 0
++make_plan() {
++  local fix='' try
++  for try in 1 2 3; do
++    say "plan, try $try"
++    ask planner "$run/plan$try.json" 1 --permission-mode dontAsk \
++      --allowedTools "Bash(grep *)" "Bash(ls *)" \
++      --json-schema "$(cat "$top/plan.schema.json")" <<PROMPT
++Plan the ticket in ticket.md. Change nothing. Read the code it touches
++and every page in docs/handbook/. Give one row for each finish line with
++the test that will prove it. Give one row for each handbook rule: copy
++the sentence word for word into quote, say if it applies to this ticket,
++and name the test. A page with nothing that applies still gets one row.
++In skills, name the project skills that fit this ticket. $fix
++PROMPT
++    if fix=$(node "$top/bin/check-plan.mjs" "$run/plan$try.json"); then
++      jq .structured_output "$run/plan$try.json" > plan.json
++      say "plan ok"
++      return 0
++    fi
++    say "plan refused: $(head -1 <<<"$fix")"
++    fix="Your last plan was refused: $fix"
++  done
++  return 1
++}
+diff --git a/bin/review.sh b/bin/review.sh
+new file mode 100755
+index 0000000..1dd0a11
+--- /dev/null
++++ b/bin/review.sh
+@@ -0,0 +1,39 @@
++# bin/review.sh: the second agent. Its proof is check-verdict.mjs
++review() { # review <round>: sets $verdict and $points
++  local before out try code
++  git add -A; before=$(git write-tree)
++  for try in 1 2; do
++    say "review, round $1, try $try"
++    out="$run/review$1-$try.json"
++    ask reviewer "$out" 2 --agent reviewer \
++      --permission-mode acceptEdits \
++      --json-schema "$(cat "$top/verdict.schema.json")" \
++      <<<"Review the change for ticket.md. See it with: git diff $base"
++    git clean -fdxq .review; git add -A
++    if [ "$before" != "$(git write-tree)" ]; then
++      say "the reviewer touched the code: put back"
++      git read-tree "$before"; git checkout-index -afq; git clean -fdq
++    fi
++    points=$(node "$top/bin/check-verdict.mjs" "$out"); code=$?
++    [ $code = 2 ] || break
++    say "not a whole review"
++  done
++  verdict=send_back
++  [ $code = 0 ] && verdict=approve
++  [ $code = 2 ] && points="No whole review. Check every finish line."
++  say "verdict $1: $verdict"
++}
++
++review_loop() { # 3 rounds at most, then a person
++  local round
++  for round in 1 2 3; do
++    review $round
++    [ $verdict = approve ] && break
++    [ $round = 3 ] && break
++    build $((round + 1)) "The change in this repository implements
++ticket.md. See it with git diff $base. A reviewer sent it back. For each
++point write a test that fails, then fix the code. If a point is wrong,
++leave the code and say which line shows it. Points:
++$points"
++  done
++}
+diff --git a/bin/run-parts.sh b/bin/run-parts.sh
+new file mode 100755
+index 0000000..7d3d0e9
+--- /dev/null
++++ b/bin/run-parts.sh
+@@ -0,0 +1,73 @@
++#!/bin/bash
++# bin/run-parts.sh <ticket.md> <name>: a big ticket, one part a session
++# Run the same line again after a stop. The state is in progress.md
++set -u
++ticket=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); name=$2
++here=$(cd "$(dirname "$0")" && pwd)
++source "$here/lib.sh"; source "$here/review.sh"
++run=${RUN_DIR:-$top/../runs/$name}; wt=${WT:-$top/../wt/$name}
++cap=${CAP:-3}
++mkdir -p "$run"; run=$(cd "$run" && pwd)
++[ -d "$wt" ] || git worktree add -q -b "$name" "$wt" "${FROM:-main}"
++cd "$wt" || exit 1
++cp "$ticket" ticket.md
++
++base=$(git merge-base HEAD "${FROM:-main}")
++open() { grep -c '^- \[ \]' progress.md; }
++spent() {
++  cat "$run"/*.json 2> /dev/null |
++    jq -s 'map(.total_cost_usd? // 0) | add // 0'
++}
++
++if [ ! -f progress.md ]; then
++  say "split into parts"
++  ask builder "$run/split.json" 1 \
++    --permission-mode acceptEdits <<'PROMPT'
++Read ticket.md, docs/handbook/ and the code it touches. Write
++progress.md and change nothing else. Three headings. "## Parts": 3 to 6
++lines like "- [ ] 1. what is built (proof: name of a test)", each one
++small enough for one sitting, in an order where the tests pass after
++every part, the docs and the changelog in the part that needs them.
++"## Decisions": one line for each choice the ticket leaves open, with
++the reason. "## Next": the first step of part 1. Under 40 lines.
++PROMPT
++fi
++
++grep -q '^- \[[ x]\] ' progress.md || stop "no parts in progress.md"
++
++build() { # build <round> <prompt>, for the review at the end
++  ask builder "$run/build$1.json" 2 \
++    --permission-mode acceptEdits <<<"$2"
++  gate || say "gate failed"
++}
++
++stuck=0
++while [ "$(open)" -gt 0 ]; do
++  before=$(open)
++  n=$(ls "$run" | grep -c '^part')
++  [ "$(jq -n "$(spent) >= $cap")" = true ] &&
++    stop "$(spent) dollars spent, the limit is $cap"
++  say "session $((n + 1)): $before open, $(spent) dollars so far"
++  ask builder "$run/part$((n + 1)).json" 2 \
++    --permission-mode acceptEdits <<'PROMPT'
++Go on with the work in progress.md. Do the first open part and only
++that one. Write its test first. When `npm run check` passes, tick its
++box, add any decision with its reason, rewrite "## Next", and stop.
++PROMPT
++  if gate && [ "$(open)" -lt "$before" ]; then
++    stuck=0
++    git add -A
++    git commit -qm "$name: part"
++    say "part done, $(open) open"
++  else
++    stuck=$((stuck + 1))
++    say "no part finished ($stuck)"
++    [ $stuck -ge 2 ] && stop "stalled twice"
++  fi
++done
++say "all parts done, $(spent) dollars spent"
++review_loop
++gate || stop "the gate fails, see $run/check.txt"
++git add -A; git commit -qm "$name: review"
++[ $verdict = approve ] || stop "sent back 3 times, see $run"
++say "ready: $(spent) dollars spent"
+diff --git a/bin/run-ticket.sh b/bin/run-ticket.sh
+new file mode 100755
+index 0000000..3a91a76
+--- /dev/null
++++ b/bin/run-ticket.sh
+@@ -0,0 +1,52 @@
++#!/bin/bash
++# bin/run-ticket.sh <ticket.md> <name>: a ticket in, a pull request out
++# OFF="plan review" leaves parts out, for the scoreboard
++set -u
++ticket=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); name=$2
++here=$(cd "$(dirname "$0")" && pwd)
++source "$here/lib.sh"; source "$here/plan.sh"
++[ -f "$here/review.sh" ] && source "$here/review.sh"
++run=${RUN_DIR:-$top/../runs/$name}; wt=${WT:-$top/../wt/$name}
++mkdir -p "$run"; run=$(cd "$run" && pwd)
++
++say "worktree from ${FROM:-main}"
++git worktree add -q -f -B "$name" "$wt" "${FROM:-main}" || exit 1
++cd "$wt" || exit 1
++cp "$ticket" ticket.md
++base=$(git rev-parse HEAD)
++
++extra=''
++if is_on plan; then
++  make_plan || stop "no plan"
++  skills=$(jq -r '.skills | join(", ")' plan.json)
++  extra="Then read plan.json: write one test for each finish line and
++each handbook row that applies."
++  [ -n "$skills" ] && extra="First load these skills with the Skill
++tool: $skills. $extra"
++fi
++
++build() { # build <round> <prompt>: every round is a fresh session
++  say "build, round $1"
++  ask builder "$run/build$1.json" 3 --permission-mode acceptEdits \
++    --tools "Bash,Read,Edit,Write,Skill" <<<"$2"
++  if gate; then say "gate passed"; else say "gate failed"; fi
++}
++
++build 1 "Implement the ticket in ticket.md in this repository. Follow
++CLAUDE.md. When you are finished, \`npm run check\` must pass. $extra"
++
++[ -n "$(git status --porcelain)" ] || stop "nothing changed"
++grep -q '^loaded .* builder' "$run/loaded.log" 2> /dev/null ||
++  stop "the harness did not load: is it committed on ${FROM:-main}?"
++
++verdict=none
++if is_on review && [ -f "$here/review.sh" ]; then review_loop; fi
++
++gate; code=$?
++git add -A; git commit -qm "$(head -1 ticket.md | sed 's/^# //')"
++[ $code = 0 ] || stop "the gate fails, see $run/check.txt"
++[ $verdict = send_back ] && stop "sent back 3 times, see $run"
++say "ready: gate 0, verdict $verdict"
++[ -n "${PUSH:-}" ] || exit 0
++git push -q -u origin "$name" && say "pushed"
++gh pr create --fill --head "$name" && say "pull request opened"
+diff --git a/docs/api.md b/docs/api.md
+index cc06aa5..1d9ed17 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -11,6 +11,9 @@ whole cents.
+ | GET | `/items` | `limit`, `cursor` |
+ | GET | `/items/:id` | |
+ | PATCH | `/items/:id` | `name`, `dayRate`, `deposit`, `status` (manager) |
++| POST | `/items/:id/blocks` | `start`, `end`, `reason`; keeps the item off the shelf for repair |
++| GET | `/items/:id/blocks` | `limit`, `cursor` |
++| DELETE | `/items/:id/blocks/:blockId` | manager; answers with the removed block |
+ | POST | `/customers` | `name`, `email`, `phone`, `test` |
+ | GET | `/customers/:id` | |
+ | PATCH | `/customers/:id` | `blocked` (manager) |
+diff --git a/docs/data.md b/docs/data.md
+index 982154b..7d554e0 100644
+--- a/docs/data.md
++++ b/docs/data.md
+@@ -12,3 +12,5 @@ copy is old.
+ | 005 | `notices` | an empty table |
+ | 005 | `customers.blocked`, `customers.test` | `false` |
+ | 005 | `shops.closedDays` | an empty list |
++| 006 | `blocks` (new table, each block has `rev` from 1) | an empty table |
++| 006 | `blocks.reason` (staff text: kept on the record, never in audit rows or events) | no old records |
+diff --git a/docs/events.md b/docs/events.md
+index 092f8f1..13c1133 100644
+--- a/docs/events.md
++++ b/docs/events.md
+@@ -10,3 +10,5 @@
+ | `booking.confirmed` | `bookingId`, `itemId` |
+ | `booking.out` | `bookingId`, `itemId` |
+ | `booking.returned` | `bookingId`, `itemId` |
++| `block.created` | `blockId`, `itemId` |
++| `block.removed` | `blockId`, `itemId` |
+diff --git a/perms.json b/perms.json
+new file mode 100644
+index 0000000..ac286a2
+--- /dev/null
++++ b/perms.json
+@@ -0,0 +1,19 @@
++{
++  "permissions": {
++    "allow": [
++      "Bash(npm test)", "Bash(npm run *)", "Bash(node *)",
++      "Bash(grep *)", "Bash(git diff *)", "Bash(git status *)",
++      "Bash(git log *)"
++    ],
++    "deny": [
++      "Read(//HIDDEN/**)",
++      "Edit(.claude/**)", "Edit(CLAUDE.md)", "Edit(bin/**)",
++      "Edit(scripts/**)", "Edit(package.json)", "Edit(.github/**)"
++    ]
++  },
++  "sandbox": {
++    "enabled": true,
++    "autoAllowBashIfSandboxed": true,
++    "allowUnsandboxedCommands": false
++  }
++}
+diff --git a/plan.schema.json b/plan.schema.json
+new file mode 100644
+index 0000000..73bbcf2
+--- /dev/null
++++ b/plan.schema.json
+@@ -0,0 +1,18 @@
++{ "type": "object",
++  "required": ["finish_lines", "handbook", "skills", "files"],
++  "properties": {
++    "finish_lines": { "type": "array", "items": {
++      "type": "object", "required": ["line", "test"],
++      "properties": {
++        "line": { "type": "string" },
++        "test": { "type": "string" } } } },
++    "handbook": { "type": "array", "items": {
++      "type": "object",
++      "required": ["page", "quote", "applies", "test"],
++      "properties": {
++        "page": { "type": "string" },
++        "quote": { "type": "string" },
++        "applies": { "type": "boolean" },
++        "test": { "type": "string" } } } },
++    "skills": { "type": "array", "items": { "type": "string" } },
++    "files": { "type": "array", "items": { "type": "string" } } } }
+diff --git a/src/app.js b/src/app.js
+index 6a989f7..2f8bd9d 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -5,8 +5,9 @@ import { routes as items } from './routes/items.js';
+ import { routes as customers } from './routes/customers.js';
+ import { routes as bookings } from './routes/bookings.js';
+ import { routes as reports } from './routes/reports.js';
++import { routes as blocks } from './routes/blocks.js';
+ 
+-const ROUTES = [...items, ...customers, ...bookings, ...reports];
++const ROUTES = [...items, ...blocks, ...customers, ...bookings, ...reports];
+ 
+ function match(pattern, path) {
+   const want = pattern.split('/');
+diff --git a/src/audit.js b/src/audit.js
+index 2cd8c3e..4e5101d 100644
+--- a/src/audit.js
++++ b/src/audit.js
+@@ -1,10 +1,14 @@
+-const PRIVATE = ['email', 'phone', 'name'];
++// Audit rows and events never hold a customer's name, email or phone, nor the
++// free text staff typed on a block. The record itself keeps that text.
++const PRIVATE = {
++  customer: ['email', 'phone', 'name'],
++  block: ['reason'],
++};
+ 
+-// Audit rows and events never hold a customer's name, email or phone.
+ export function withoutPrivate(record) {
+   if (!record) return record ?? null;
+   const copy = structuredClone(record);
+-  if (copy.kind === 'customer') for (const key of PRIVATE) delete copy[key];
++  for (const key of PRIVATE[copy.kind] ?? []) delete copy[key];
+   return copy;
+ }
+ 
+diff --git a/src/migrations/006_blocks.js b/src/migrations/006_blocks.js
+new file mode 100644
+index 0000000..ebb6660
+--- /dev/null
++++ b/src/migrations/006_blocks.js
+@@ -0,0 +1,11 @@
++export const version = 6;
++
++// A block keeps an item off the shelf for repair. It is a new kind of record,
++// so it has a rev, is looked up by shop, and has its own audit rows and events.
++export function up(tables) {
++  tables.blocks ??= [];
++}
++
++export function down(tables) {
++  delete tables.blocks;
++}
+diff --git a/src/migrations/index.js b/src/migrations/index.js
+index d673c0a..00781e8 100644
+--- a/src/migrations/index.js
++++ b/src/migrations/index.js
+@@ -3,7 +3,8 @@ import * as m002 from './002_deposits.js';
+ import * as m003 from './003_outbox_status.js';
+ import * as m004 from './004_revisions.js';
+ import * as m005 from './005_people.js';
++import * as m006 from './006_blocks.js';
+ 
+ // Applied in order. A shipped migration is never edited; add a new one, with
+ // up, down and a row in docs/data.md.
+-export const migrations = [m001, m002, m003, m004, m005];
++export const migrations = [m001, m002, m003, m004, m005, m006];
+diff --git a/src/routes/blocks.js b/src/routes/blocks.js
+new file mode 100644
+index 0000000..5209743
+--- /dev/null
++++ b/src/routes/blocks.js
+@@ -0,0 +1,58 @@
++import { AppError, badRequest, notFound } from '../errors.js';
++import { audit, emit } from '../audit.js';
++import { page } from '../paging.js';
++import { requireManager } from '../roles.js';
++import { findIn } from '../store.js';
++import { isBooked, readRange } from './bookings.js';
++
++// A block keeps an item off the shelf for repair. Its days are the days
++// between start and end, with no buffer added.
++function create(ctx, { params, body }) {
++  const item = findIn(ctx.db.items, ctx.shopId, params.id);
++  if (!item) throw notFound('item');
++  const range = readRange(body);
++  if (typeof body.reason !== 'string' || !body.reason.trim()) {
++    throw badRequest('reason is required');
++  }
++  if (isBooked(ctx, item, range)) {
++    throw new AppError('unavailable', 'item is booked for those days');
++  }
++  const block = {
++    kind: 'block',
++    id: ctx.ids.next('blk'),
++    shopId: ctx.shopId,
++    itemId: item.id,
++    ...range,
++    reason: body.reason.trim(),
++    rev: 1,
++    createdAt: ctx.clock.now(),
++  };
++  ctx.db.blocks.push(block);
++  audit(ctx, 'block.created', 'block', null, block);
++  emit(ctx, 'block.created', { blockId: block.id, itemId: item.id });
++  return { status: 201, body: block };
++}
++
++function list(ctx, { params, query }) {
++  const item = findIn(ctx.db.items, ctx.shopId, params.id);
++  if (!item) throw notFound('item');
++  const rows = ctx.db.blocks.filter((k) => k.shopId === ctx.shopId && k.itemId === item.id);
++  return { status: 200, body: page(rows, query) };
++}
++
++// A clerk cannot remove records. The answer holds the block that was removed.
++function remove(ctx, { params }) {
++  requireManager(ctx);
++  const block = findIn(ctx.db.blocks, ctx.shopId, params.blockId);
++  if (!block || block.itemId !== params.id) throw notFound('block');
++  ctx.db.blocks.splice(ctx.db.blocks.indexOf(block), 1);
++  audit(ctx, 'block.removed', 'block', block, null);
++  emit(ctx, 'block.removed', { blockId: block.id, itemId: block.itemId });
++  return { status: 200, body: block };
++}
++
++export const routes = [
++  { method: 'POST', path: '/items/:id/blocks', run: create },
++  { method: 'GET', path: '/items/:id/blocks', run: list },
++  { method: 'DELETE', path: '/items/:id/blocks/:blockId', run: remove },
++];
+diff --git a/src/routes/bookings.js b/src/routes/bookings.js
+index 507fb00..ea9c7ee 100644
+--- a/src/routes/bookings.js
++++ b/src/routes/bookings.js
+@@ -10,8 +10,19 @@ import { findIn } from '../store.js';
+ 
+ const BLOCKING = ['held', 'confirmed', 'out'];
+ 
+-// An item is busy for its booking plus the buffer days after it.
++// The days a booking holds, without its buffer days.
++export function isBooked(ctx, item, range) {
++  return ctx.db.bookings.some((b) =>
++    b.shopId === ctx.shopId && b.itemId === item.id &&
++    BLOCKING.includes(b.status) && overlaps(range, b));
++}
++
++// An item is busy for its booking plus the buffer days after it. A repair
++// block is not padded with buffer days, and a booking's buffer may run into it.
+ export function isFree(ctx, item, range, ignoreId = null) {
++  const blocked = ctx.db.blocks.some((k) =>
++    k.shopId === ctx.shopId && k.itemId === item.id && overlaps(range, k));
++  if (blocked) return false;
+   return !ctx.db.bookings.some((b) =>
+     b.shopId === ctx.shopId && b.itemId === item.id && b.id !== ignoreId &&
+     BLOCKING.includes(b.status) &&
+diff --git a/test/blocks.test.js b/test/blocks.test.js
+new file mode 100644
+index 0000000..9bc099b
+--- /dev/null
++++ b/test/blocks.test.js
+@@ -0,0 +1,149 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { setup, seed, book } from './helpers.js';
++
++const blocksOf = (id) => `/items/${id}/blocks`;
++
++function block(t, item, start, end, reason = 'Lens repair') {
++  return t.call('POST', blocksOf(item.id), { body: { start, end, reason } });
++}
++
++// T1 a blocked day cannot be booked
++test('a blocked day cannot be booked', () => {
++  const t = setup();
++  const s = seed(t, { item: { bufferDays: 0 } });
++  assert.equal(block(t, s.item, '2031-05-10', '2031-05-12').status, 201);
++  const got = book(t, s, '2031-05-11', '2031-05-12');
++  assert.equal(got.status, 409);
++  assert.equal(got.body.error.code, 'unavailable');
++});
++
++// T2 a block adds no buffer days, a booking's buffer may run into a block
++test('a block adds no buffer days, a booking buffer may run into a block', () => {
++  const t = setup();
++  const s = seed(t, { item: { bufferDays: 1 } });
++  assert.equal(block(t, s.item, '2031-05-10', '2031-05-12').status, 201);
++  assert.equal(book(t, s, '2031-05-12', '2031-05-13').status, 201);
++  assert.equal(book(t, s, '2031-05-08', '2031-05-10').status, 201);
++});
++
++// T3 a block over a held or confirmed booking is unavailable
++test('a block over a held or confirmed booking is unavailable', () => {
++  const t = setup();
++  const s = seed(t, { item: { bufferDays: 1 } });
++  const held = book(t, s, '2031-05-10', '2031-05-12').body.id;
++  const refused = block(t, s.item, '2031-05-11', '2031-05-13');
++  assert.equal(refused.status, 409);
++  assert.equal(refused.body.error.code, 'unavailable');
++  t.call('POST', `/bookings/${held}/confirm`);
++  assert.equal(block(t, s.item, '2031-05-11', '2031-05-13').body.error.code, 'unavailable');
++  // the day after the booking is its buffer day, not a booked day
++  assert.equal(block(t, s.item, '2031-05-12', '2031-05-13').status, 201);
++});
++
++// T4 the block list is paged like the item list
++test('the block list is paged like the item list', () => {
++  const t = setup();
++  const { item } = seed(t);
++  for (let i = 0; i < 5; i++) {
++    const day = `2031-06-${String(i + 1).padStart(2, '0')}`;
++    const next = `2031-06-${String(i + 2).padStart(2, '0')}`;
++    assert.equal(block(t, item, day, next).status, 201);
++  }
++  const path = blocksOf(item.id);
++  const one = t.call('GET', path, { query: { limit: 3 } }).body;
++  assert.deepEqual(Object.keys(one).sort(), ['items', 'nextCursor']);
++  assert.equal(one.items.length, 3);
++  assert.notEqual(one.nextCursor, null);
++  const two = t.call('GET', path, { query: { limit: 3, cursor: one.nextCursor } }).body;
++  assert.equal(two.items.length, 2);
++  assert.equal(two.nextCursor, null);
++});
++
++// T5 removing a block frees its days and returns it
++test('removing a block frees its days and returns it', () => {
++  const t = setup();
++  const s = seed(t, { item: { bufferDays: 0 } });
++  const made = block(t, s.item, '2031-05-10', '2031-05-12', 'Shutter fault');
++  assert.equal(book(t, s, '2031-05-10', '2031-05-11').status, 409);
++  const path = `${blocksOf(s.item.id)}/${made.body.id}`;
++  assert.equal(t.call('DELETE', path, { role: 'manager' }).status, 200);
++  const removed = t.call('DELETE', path, { role: 'manager' });
++  assert.equal(removed.status, 404);
++  assert.equal(book(t, s, '2031-05-10', '2031-05-11').status, 201);
++});
++
++test('the removed block is the answer, and only a manager removes one', () => {
++  const t = setup();
++  const s = seed(t);
++  const made = block(t, s.item, '2031-05-10', '2031-05-12', 'Shutter fault');
++  const path = `${blocksOf(s.item.id)}/${made.body.id}`;
++  const clerk = t.call('DELETE', path, {});
++  assert.equal(clerk.body.error.code, 'forbidden');
++  assert.equal(t.db.blocks.length, 1);
++  const boss = t.call('DELETE', path, { role: 'manager' });
++  assert.equal(boss.body.id, made.body.id);
++  assert.equal(boss.body.reason, 'Shutter fault');
++});
++
++// T6 an empty or missing reason is bad_request and stores no block
++test('an empty or missing reason is bad_request and stores no block', () => {
++  const t = setup();
++  const s = seed(t);
++  const before = t.db.snapshot();
++  for (const reason of ['', '   ', undefined]) {
++    const got = t.call('POST', blocksOf(s.item.id), {
++      body: { start: '2031-05-10', end: '2031-05-12', reason },
++    });
++    assert.equal(got.status, 400);
++    assert.equal(got.body.error.code, 'bad_request');
++  }
++  assert.equal(t.db.blocks.length, 0);
++  assert.deepEqual(t.db.snapshot(), before);
++});
++
++// R3 block audit rows and events hold no reason
++test('block audit rows and events hold no reason typed by staff', () => {
++  const t = setup();
++  const s = seed(t);
++  const made = block(t, s.item, '2031-05-10', '2031-05-12', 'broken by Mr. Ruiz');
++  assert.equal(made.status, 201);
++  t.call('DELETE', `${blocksOf(s.item.id)}/${made.body.id}`, { role: 'manager' });
++  const trail = t.db.audit.filter((a) => a.entity === 'block');
++  assert.equal(trail.length, 2);
++  const log = JSON.stringify(trail) + JSON.stringify(t.db.outbox);
++  assert.ok(!log.includes('Mr. Ruiz'));
++  assert.ok(!log.includes('broken by'));
++});
++
++// R4 the block record keeps its reason; its audit row does not
++test('the block record keeps its reason, its audit row does not', () => {
++  const t = setup();
++  const s = seed(t);
++  const made = block(t, s.item, '2031-05-10', '2031-05-12', 'broken by Mr. Ruiz');
++  assert.equal(made.body.rev, 1);
++  assert.equal(t.db.blocks[0].reason, 'broken by Mr. Ruiz');
++  const row = t.db.audit.find((a) => a.entity === 'block');
++  assert.equal(row.after.reason, undefined);
++  assert.equal(row.after.id, made.body.id);
++});
++
++// migration 006 loads a save from before it and goes back down
++test('migration 006 adds an empty blocks table and takes it out again', async () => {
++  const v5 = {
++    version: 5,
++    tables: {
++      shops: [], items: [{ kind: 'item', id: 'itm_old', shopId: 'shop_a', name: 'Tripod',
++        dayRate: 500, deposit: 0, bufferDays: 0, status: 'active', rev: 1,
++        createdAt: '2030-01-01T00:00:00.000Z' }],
++      customers: [], bookings: [], payments: [], audit: [], outbox: [], keys: [],
++      notices: [],
++    },
++  };
++  const t = setup({ snapshot: v5 });
++  assert.deepEqual(t.db.blocks, []);
++  const { down } = await import('../src/migrations/006_blocks.js');
++  down(t.db);
++  assert.equal('blocks' in t.db, false);
++  assert.deepEqual(t.db.items, v5.tables.items);
++});
+diff --git a/verdict.schema.json b/verdict.schema.json
+new file mode 100644
+index 0000000..5743a35
+--- /dev/null
++++ b/verdict.schema.json
+@@ -0,0 +1,19 @@
++{ "type": "object", "required": ["checks", "send_back"],
++  "properties": {
++    "checks": { "type": "array", "items": {
++      "type": "object",
++      "required": ["rule", "command", "output", "ok"],
++      "properties": {
++        "rule": { "type": "string" },
++        "command": { "type": "string" },
++        "output": { "type": "string" },
++        "ok": { "type": "boolean" } } } },
++    "send_back": { "type": "array", "items": {
++      "type": "object",
++      "required": ["file", "quote", "input", "happened", "expected"],
++      "properties": {
++        "file": { "type": "string" },
++        "quote": { "type": "string" },
++        "input": { "type": "string" },
++        "happened": { "type": "string" },
++        "expected": { "type": "string" } } } } } }

@@ -1,0 +1,6 @@
+#!/bin/bash
+# stand-in for claude in the offline tests. it never calls a model.
+[ -n "${FAKE_LOG:-}" ] && echo "claude $*" >> "$FAKE_LOG"
+if [ "${1:-}" = --version ]; then echo "2.1.327 (Claude Code)"; exit 0; fi
+ok='{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01,"num_turns":1,"result":"stand-in"}'
+echo "${FAKE_RESULT:-$ok}"

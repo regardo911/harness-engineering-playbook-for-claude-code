@@ -1,0 +1,5 @@
+#!/bin/bash
+# stand-in for gh: records each call, serves an issue list from a file
+[ -n "${FAKE_LOG:-}" ] && echo "gh $*" >> "$FAKE_LOG"
+if [ "${1:-} ${2:-}" = "issue list" ]; then cat "${FAKE_ISSUES:-/dev/null}"; fi
+exit 0
